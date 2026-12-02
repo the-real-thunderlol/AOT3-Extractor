@@ -1,0 +1,153 @@
+AoT3 DATA TYPES
+all numbers little endian, offsets in bytes
+
+==================================================================
+ARCHIVE FILES   (asset/fdata_trial/release/)
+==================================================================
+
+ktid
+    32 bit hash used as an id. every file has a file ktid and a type ktid.
+
+.rdb    table of contents (root.rdb = game data, system.rdb = shaders / system)
+    header (32 bytes)
+        0x00  4   magic "_DRK"
+        0x04  4   version "0000"
+        0x08  4   header size (0x20)
+        0x0C  4   platform (0x0E)
+        0x10  4   entry count
+        0x14  4   rdb ktid (also the ktid of its name database)
+        0x18  8   loose file folder "data/"
+    then one IDRK record per file, each aligned to 4 bytes
+
+IDRK record (inside .rdb)
+        0x00  4   magic "IDRK"
+        0x04  4   version "0000"
+        0x08  8   record size
+        0x10  8   location size (13 or 17)
+        0x18  8   file size (decompressed)
+        0x20  4   unknown
+        0x24  4   file ktid
+        0x28  4   type ktid
+        0x2C  4   flags (0x00400000 = compressed)
+        0x30  ..  parameters (type specific, not needed)
+        end   13/17 location
+
+location (last 13 or 17 bytes of an .rdb IDRK record)
+    byte 0 = 01, byte 1 = storage kind
+        04 / 14   in a .fdata
+        0C        loose .file (path built from ktid, rest ignored)
+    13 bytes: 01 | kind | offset (4) | stored size (4) | container number (2) | 00
+    17 bytes: 01 | kind | offset high (4, top bit = marker) | offset low (4) | stored size (4) | container number (2) | 00
+              used when the offset is past 4 GB
+
+.rdx    container number -> .fdata name
+    rows of 8 bytes: container number (2) | FF FF | fdata hash (4)
+    fdata hash 0x004cd1fe -> file 0x004cd1fe.fdata
+
+.fdata  container, holds the real file data
+    header (16 bytes): magic "PDRK" | "0000" | header size (8)
+    then IDRK records, location offset points at one
+
+IDRK record (inside .fdata / .file)
+        0x00  4   magic "IDRK"
+        0x04  4   version "0000"
+        0x08  8   record size
+        0x10  8   stored size (compressed size)
+        0x18  8   file size (decompressed)
+        0x20  4   unknown
+        0x24  4   file ktid
+        0x28  4   type ktid
+        0x2C  4   flags (0x00400000 = compressed)
+        data starts at: record start + record size - stored size
+
+compressed data (flag 0x00400000)
+    list of chunks, each 16 KiB when decompressed:
+        chunk size (2) | 8 unknown bytes | zlib data (chunk size)
+    ends with chunk size 00 00
+
+.file   loose file, data/<last ktid byte>/0x<ktid>.file
+    one IDRK record (same as .fdata), used for big sound streams
+
+.lang   localized texture overrides, root.SLE_Texture.<lang>.lang
+    rows of 12 bytes: file ktid (4) | offset (4) | size (4)
+    offset points into <lang>/0x????????.fdata
+
+_RNK    name database (the .rdb entry whose ktid == rdb ktid)
+    header: magic "_RNK" | "0000" | header size (4) | platform (4) | record count (4) | total size (4)
+    IRNK records, each aligned to 4 bytes:
+        0x00  4   magic "IRNK"
+        0x04  4   version "0000"
+        0x08  4   record size
+        0x0C  4   file ktid
+        0x10  4   string count
+        0x14  ..  string offsets (4 each, from record start)
+        strings (null terminated utf-8)
+            [0] file name, eg. R_G1T［MPR_Rumble_Stage_rb_mikasahouse_06_wd_kidsalb］
+            [1] type name, eg. TypeInfo::Resource::KTGL::StreamingTexContext
+
+file name format
+    R_<TAG>［name］［name2］   TAG = extension, ［］ = fullwidth brackets
+    some names carry their own extension: Layout_0300_00_hud_2d.effect.kidsscndb
+
+==================================================================
+TOC CSV   (<output>/toc/<rdb>_toc.csv)
+==================================================================
+    entry        record index in the .rdb
+    file_ktid    file id
+    type_ktid    type id
+    type_name    type name (last part = output folder)
+    name         game name as stored
+    file_name    name used on disk
+    extension    file extension
+    container    .fdata or data/??/0x????????.file
+    offset       record position in the container
+    file_size    decompressed size
+    compressed   True = zlib chunks
+    available    False = container not shipped
+
+==================================================================
+EXTRACTED FILE TYPES   (extension | magic | type | content)
+==================================================================
+    g1t        GT1G     StreamingTexContext / TexContext / StreamingSDF   texture
+    g1m        _M1G     ModelData                     model
+    g1m        _H1G     ModelData (highest LODs)      model, different layout
+    g1m        ZM1G     StreamingMeshletModelData     meshlet model (map / props)
+    g1a        _A2G     G1AFile                       animation
+    g1frani    1FRA     FRAnimationData               facial animation
+    g1fpose    1FPO     FPoseData                     facial pose
+    g1rbf      FBRG     RBFData                       rbf deformer data
+    g1co       OC1G     G1COFile                      collision
+    g1e        XF1G     EffectData                    effect
+    g1em       ME1G     EffectMeshData                effect mesh
+    g1n        _N1G     G1NFile                       font
+    g1s        _S2G     G1SFile                       shader
+    g1r2       2R1G     River2BakedGeometry           river geometry
+    g1ii       II1G     G1IIFile                      unknown G1 data
+    g1pf       FP1G     BinaryFile                    pathfinding / stage data
+    srsa       ASRS     Sound2::AssetData             sound bank
+    srst       TSRS     Sound2::StreamAssetData       sound stream
+    sgcbin     CGRS     Sound2::GlobalConfiguration   sound config
+    kscl       LCSK     KSCLFile                      ui screen layout
+    texinfo    -        StaticScreenLayoutTexInfoFile ui texture info
+    sclshape   -        ScreenLayoutShapeInfoFile     ui shape info
+    mmdb       mmdb     MotionMatchingDatabase        motion matching
+    mmfm       BDMM     MotionMatchDatabase           motion matching
+    swg        SWGQ     SwingData                     hair / cloth physics
+    rigbin     BGIR     RigBinFile                    character creator rig
+    kts        GSTK     TexStageTableBinaryFile       texture stage table
+    ktid       -        TextureBindTableBinaryFile    model -> texture links
+    mtl        -        MaterialGroupBindTableBinaryFile  material links
+    grp        -        PartsModelGroupBindTableBinaryFile  model part groups
+    oid        -        OIDBindTableBinaryFile        object id links
+    oidex      -        OIDBindTableBinaryFileEx      object id links
+    sid        -        ShaderBindTableBinaryFile     shader links
+    mit        -        GBufferMaterialIDTableBinaryFile  material id table
+    sst        -        ShadowTreeDataResource        shadow data
+    lsqtree    -        LandscapeQuadtree             landscape tree
+    bin        -        OBOROStaticResourceBinaryFile reflection probe data
+    kidsscndb / kidsobjdb / kidssingletondb / mud / peh3
+               _DOK     ObjectDatabaseFile            object / scene database
+    name / ndb _RNK     NameDatabaseFile              name database
+    kidsrender _RGK     RenderGraphFile               render graph
+    kidstask   _TGK     TaskGraphFile                 task graph
+    table      -        BinaryFile (system.rdb)       system data table
